@@ -89,3 +89,7 @@ Run `make` to list every command. Run `make check` before you commit.
 | `tests/e2e/`         | Tests in Chromium against a stand-in for S3    |
 
 After a code change, run `make build`, then click reload on `chrome://extensions`.
+
+## License
+
+[MIT](LICENSE)
