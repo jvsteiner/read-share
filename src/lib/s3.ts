@@ -33,7 +33,12 @@ const CREATE_ERRORS: Record<string, string> = {
   BucketAlreadyExists: 'Someone else already uses this bucket name. Choose a different name.',
 };
 
-export function publicUrl({ bucket, region }: Settings, key: string): string {
+/** The address that readers open. */
+export function publicUrl(settings: Settings, key: string): string {
+  return settings.domain ? `https://${settings.domain}/${key}` : s3Url(settings, key);
+}
+
+function s3Url({ bucket, region }: Settings, key: string): string {
   const host = `s3.${region}.amazonaws.com`;
   // The AWS certificate covers one label before the host, so a dotted bucket goes in the path.
   return bucket.includes('.')
@@ -43,28 +48,45 @@ export function publicUrl({ bucket, region }: Settings, key: string): string {
 
 /** Uploads a page and returns its public URL. */
 export async function uploadPage(settings: Settings, key: string, html: string): Promise<string> {
-  const url = publicUrl(settings, key);
-  await put(settings, url, html, { 'content-type': 'text/html; charset=utf-8' }, SETUP_ERRORS);
-  return url;
+  const headers = { 'content-type': 'text/html; charset=utf-8' };
+  await put(settings, s3Url(settings, key), html, headers, SETUP_ERRORS);
+  return publicUrl(settings, key);
 }
+
+const AS_VISITOR: RequestInit = { cache: 'no-store', credentials: 'omit' };
 
 /** Checks that the key can write, and that a visitor without the key can read. */
 export async function testConnection(settings: Settings): Promise<void> {
-  const url = await uploadPage(settings, TEST_KEY, TEST_PAGE);
-  const response = await send(url, { cache: 'no-store', credentials: 'omit' });
+  await uploadPage(settings, TEST_KEY, TEST_PAGE);
+  const response = await send(s3Url(settings, TEST_KEY), AS_VISITOR);
   if (!response.ok) {
     throw new ShareError(
       'The upload worked, but the page is not public. Check Block Public Access and the bucket policy.',
     );
+  }
+  if (settings.domain && !(await domainServesTestPage(settings))) {
+    throw new ShareError(
+      `The bucket works, but the page did not load from ${settings.domain}. Check the domain setup in the README. New DNS records can take an hour to work.`,
+    );
+  }
+}
+
+async function domainServesTestPage(settings: Settings): Promise<boolean> {
+  try {
+    const response = await send(publicUrl(settings, TEST_KEY), AS_VISITOR);
+    return response.ok && (await response.text()) === TEST_PAGE;
+  } catch {
+    return false;
   }
 }
 
 /**
  * Creates the bucket, lets anyone read files under `p/`, and tests it. Safe to run again after a
  * partial failure. It replaces the bucket policy, so call it only for a bucket that is missing.
+ * It does not test a custom domain, because that is set up after the bucket exists.
  */
 export async function createBucket(settings: Settings): Promise<void> {
-  const root = publicUrl(settings, '');
+  const root = s3Url(settings, '');
   const xmlns = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"';
   // S3 refuses us-east-1 as a location, because it is the default.
   const location =
@@ -84,7 +106,7 @@ export async function createBucket(settings: Settings): Promise<void> {
   );
   const policy = JSON.stringify(bucketPolicy).replaceAll('BUCKET_NAME', settings.bucket);
   await untilSettled(() => putChecked(settings, `${root}?policy`, policy));
-  await untilSettled(() => testConnection(settings));
+  await untilSettled(() => testConnection({ ...settings, domain: '' }));
 }
 
 async function untilSettled(action: () => Promise<void>): Promise<void> {

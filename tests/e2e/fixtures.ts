@@ -15,6 +15,9 @@ import {
 export const ARTICLE_URL = 'https://news.test/river';
 export const BUCKET_URL = 'https://my-pages.s3.us-east-1.amazonaws.com';
 
+/** Serves the bucket, as CloudFront does with `infra/domain.yaml`. */
+export const DOMAIN = 'share.test';
+
 const SENTENCE =
   'The river rose slowly over three days, and people moved their books up the hill. ';
 const ARTICLE = `<!doctype html><html lang="en"><head><title>River Report</title></head><body>
@@ -72,6 +75,11 @@ export const test = base.extend<Fixtures>({
         const html = { 'content-type': 'text/html; charset=utf-8' };
         if (url === ARTICLE_URL) return res.writeHead(200, html).end(ARTICLE);
         if (url === 'https://news.test/empty') return res.writeHead(200, html).end('<p>Hi</p>');
+        if (req.headers.host === DOMAIN) {
+          const page = s3.objects.get(`${BUCKET_URL}${req.url}`);
+          const headers = { ...html, 'access-control-allow-origin': '*' };
+          return res.writeHead(page ? 200 : 403, headers).end(page);
+        }
         if (!url.startsWith(BUCKET_URL)) return res.writeHead(404).end();
         if (req.method === 'PUT') {
           const chunks: Buffer[] = [];

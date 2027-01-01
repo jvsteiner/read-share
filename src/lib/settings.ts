@@ -5,6 +5,8 @@ export interface Settings {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
+  /** Serves the bucket at `https://<domain>/`. Empty when links use the S3 address. */
+  domain: string;
 }
 
 const STORAGE_KEY = 'settings';
@@ -16,6 +18,10 @@ export function parseSettings(raw: Settings): Settings {
     region: raw.region.trim(),
     accessKeyId: raw.accessKeyId.trim(),
     secretAccessKey: raw.secretAccessKey.trim(),
+    domain: raw.domain
+      .trim()
+      .toLowerCase()
+      .replace(/^https:\/\/|\/$/g, ''),
   };
   if (!/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(settings.bucket)) {
     throw new ShareError('Enter the bucket name only, such as my-shared-pages.');
@@ -26,12 +32,20 @@ export function parseSettings(raw: Settings): Settings {
   }
   if (!settings.accessKeyId) throw new ShareError('Enter the access key ID.');
   if (!settings.secretAccessKey) throw new ShareError('Enter the secret access key.');
+  if (
+    settings.domain &&
+    !/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(settings.domain)
+  ) {
+    throw new ShareError('Enter the domain name only, such as share.example.com.');
+  }
   return settings;
 }
 
 export async function loadSettings(): Promise<Settings | null> {
   const stored = await chrome.storage.local.get(STORAGE_KEY);
-  return (stored[STORAGE_KEY] as Settings | undefined) ?? null;
+  const settings = stored[STORAGE_KEY] as
+    (Omit<Settings, 'domain'> & Partial<Settings>) | undefined;
+  return settings ? { domain: '', ...settings } : null;
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {

@@ -2,7 +2,7 @@
 BIN := node_modules/.bin
 VERSION = $(shell node -p "require('./package.json').version")
 
-.PHONY: help install browser build watch test e2e typecheck lint format format-check check package policies clean
+.PHONY: help install browser build watch test e2e typecheck lint format format-check check package release policies domain clean
 
 help: ## Show this list
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-13s %s\n", $$1, $$2}'
@@ -43,10 +43,15 @@ format-check: node_modules
 check: typecheck lint format-check test e2e ## Run every check (add -j4 to go faster)
 
 package: build ## Zip the extension into release/
-	@mkdir -p release
-	@rm -f release/read-share-$(VERSION).zip
-	cd ./dist && zip -qr ../release/read-share-$(VERSION).zip .
+	@rm -rf release
+	@mkdir release
+	@cp -R dist release/read-share
+	cd ./release && zip -qr read-share-$(VERSION).zip read-share
+	@rm -rf release/read-share
 	@echo "release/read-share-$(VERSION).zip"
+
+release: node_modules ## Publish a version on GitHub: make release VERSION=0.2.0
+	@scripts/release.sh "$(if $(filter command line,$(origin VERSION)),$(VERSION))"
 
 policies: ## Print the AWS policies: make policies BUCKET=my-bucket
 	@test -n "$(BUCKET)" || { echo "Usage: make policies BUCKET=my-bucket"; exit 1; }
@@ -56,6 +61,9 @@ policies: ## Print the AWS policies: make policies BUCKET=my-bucket
 	@sed 's/BUCKET_NAME/$(BUCKET)/' infra/iam-create-bucket-policy.json
 	@echo "# IAM policy: add pages"
 	@sed 's/BUCKET_NAME/$(BUCKET)/' infra/iam-policy.json
+
+domain: ## Set up a custom domain: make domain DOMAIN=share.example.com BUCKET=my-bucket
+	@scripts/domain.sh "$(DOMAIN)" "$(BUCKET)" "$(REGION)" "$(ZONE)"
 
 clean: ## Delete build and test output
 	rm -rf dist release test-results playwright-report

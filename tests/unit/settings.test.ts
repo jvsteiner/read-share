@@ -7,6 +7,7 @@ const good = {
   region: 'us-east-1',
   accessKeyId: 'AKIA1',
   secretAccessKey: 'a/b+c',
+  domain: 'share.example.com',
 };
 
 describe('parseSettings', () => {
@@ -16,11 +17,24 @@ describe('parseSettings', () => {
       region: ' us-east-1 ',
       accessKeyId: '\tAKIA1',
       secretAccessKey: 'a/b+c ',
+      domain: ' share.example.com ',
     };
     expect(parseSettings(pasted)).toEqual(good);
   });
 
   it.each([
+    ['', ''],
+    ['  ', ''],
+    [' https://Share.Example.com/ ', 'share.example.com'],
+  ])('reads the domain %j as %j', (domain, expected) => {
+    expect(parseSettings({ ...good, domain }).domain).toBe(expected);
+  });
+
+  it.each([
+    ['domain', 'localhost'],
+    ['domain', 'share.example.com/pages'],
+    ['domain', 'user@share.example.com'],
+    ['domain', 'share.example.com:8080'],
     ['bucket', ''],
     ['bucket', 'My_Bucket'],
     ['bucket', 'evil.example/x'],

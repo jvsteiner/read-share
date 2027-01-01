@@ -46,6 +46,14 @@ Jamie picked A. The users can set up their own bucket, so a server adds work wit
 - Changing any field hides the button, so it only ever acts on the bucket that was tested.
 - The README gives the exact bucket policy and IAM policy to paste.
 
+### Custom domain
+
+- An optional field. Uploads always go to S3, and only the link uses the domain.
+- `make domain` deploys `infra/domain.yaml` with the user's own AWS access: a certificate, a CloudFront distribution and, with Route 53, the DNS records. The extension's key gets no new rights.
+- CloudFront does not cache, so a deleted page disappears at once. It adds a CORS header, so the Test button can read through the domain without a new Chrome permission.
+- Test reads the page from S3 first and from the domain second, so the message names the part that fails. The domain must return the exact test page, because a parked domain can also answer with success.
+- Create bucket does not test the domain, because the domain is set up after the bucket.
+
 ### Share
 
 1. The user clicks the toolbar button, which opens a popup with a Share button.
@@ -67,7 +75,7 @@ Sharing the same page again creates a new link.
 ### The link
 
 - Object key: `p/<title-slug>-<random>.html`, with at least 128 bits of randomness.
-- Public URL: the HTTPS S3 object URL. The S3 website endpoint is not used, because it is HTTP only.
+- Public URL: `https://<custom domain>/<key>` when a domain is set, otherwise the HTTPS S3 object URL. The S3 website endpoint is not used, because it is HTTP only.
 
 ### Errors
 

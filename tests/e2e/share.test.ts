@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { ARTICLE_URL, BUCKET_URL, test } from './fixtures';
+import { ARTICLE_URL, BUCKET_URL, DOMAIN, test } from './fixtures';
 
 async function fillSettings(page: Page, accessKeyId = 'AKIATEST'): Promise<void> {
   await page.getByLabel('Bucket').fill('my-pages');
@@ -131,4 +131,52 @@ test('creates a missing bucket when asked', async ({ optionsPage, s3 }) => {
   await expect(create).toBeHidden();
   await optionsPage.reload();
   await expect(optionsPage.getByLabel('Bucket')).toHaveValue('my-pages');
+});
+
+test('shares links on a custom domain', async ({ context, optionsPage, openPopup, s3 }) => {
+  const status = optionsPage.getByRole('status');
+  const domain = optionsPage.getByLabel('Custom domain');
+  await fillSettings(optionsPage);
+
+  await domain.fill('news.test');
+  await optionsPage.getByRole('button', { name: 'Test' }).click();
+  await expect(status).toHaveText(/bucket works.*news\.test/);
+
+  await domain.fill(`https://${DOMAIN}/`);
+  await optionsPage.getByRole('button', { name: 'Test' }).click();
+  await expect(status).toHaveText(/It works/);
+  await optionsPage.getByRole('button', { name: 'Save' }).click();
+  await expect(status).toHaveText('Saved.');
+
+  const article = await context.newPage();
+  await article.goto(ARTICLE_URL);
+  const popup = await openPopup(article);
+  await popup.share();
+  await expect.poll(popup.status).toBe('Shared. The link is copied.');
+  const url = (await popup.link())!;
+  expect(url).toMatch(/^https:\/\/share\.test\/p\/river-report-/);
+  expect([...s3.objects.keys()]).toContain(url.replace(`https://${DOMAIN}`, BUCKET_URL));
+  await article.goto(url);
+  await expect(article.getByRole('heading', { name: 'River Report' })).toBeVisible();
+});
+
+test('opens settings saved without a domain', async ({ context, optionsPage, openPopup }) => {
+  await optionsPage.evaluate(() =>
+    chrome.storage.local.set({
+      settings: {
+        bucket: 'my-pages',
+        region: 'us-east-1',
+        accessKeyId: 'AKIATEST',
+        secretAccessKey: 'secret',
+      },
+    }),
+  );
+  await optionsPage.reload();
+  await expect(optionsPage.getByLabel('Bucket')).toHaveValue('my-pages');
+  await expect(optionsPage.getByLabel('Custom domain')).toHaveValue('');
+  const article = await context.newPage();
+  await article.goto(ARTICLE_URL);
+  const popup = await openPopup(article);
+  await popup.share();
+  await expect.poll(popup.link).toContain(`${BUCKET_URL}/p/`);
 });

@@ -7,6 +7,7 @@ const settings = {
   region: 'eu-west-1',
   accessKeyId: 'AKIAEXAMPLE',
   secretAccessKey: 'secret-value',
+  domain: '',
 };
 const fetchMock = vi.fn<typeof fetch>();
 const s3Error = (status: number, code: string) =>
@@ -31,6 +32,58 @@ describe('publicUrl', () => {
     expect(publicUrl({ ...settings, bucket: 'pages.example.com' }, 'p/a.html')).toBe(
       'https://s3.eu-west-1.amazonaws.com/pages.example.com/p/a.html',
     );
+  });
+});
+
+describe('with a custom domain', () => {
+  const custom = { ...settings, domain: 'share.example.com' };
+  const answer = (domainResponse: () => Response) => {
+    fetchMock.mockImplementation((input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return Promise.resolve(
+        url.startsWith('https://share.example.com/') ? domainResponse() : new Response(),
+      );
+    });
+  };
+
+  it('uploads to S3 and returns a link on the domain', async () => {
+    fetchMock.mockResolvedValue(new Response());
+    expect(await uploadPage(custom, 'p/a.html', 'x')).toBe('https://share.example.com/p/a.html');
+    expect(sent(0).url).toBe('https://my-pages.s3.eu-west-1.amazonaws.com/p/a.html');
+  });
+
+  it('tests that the domain serves the page that was uploaded', async () => {
+    let uploaded = '';
+    fetchMock.mockImplementation(async (input) => {
+      if (input instanceof Request) uploaded = await input.text();
+      return new Response(uploaded);
+    });
+    await testConnection(custom);
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe(
+      'https://share.example.com/p/connection-test.html',
+    );
+  });
+
+  it.each([
+    ['a parking page', () => new Response('Buy this domain')],
+    ['an error', () => new Response('', { status: 403 })],
+    [
+      'no answer',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+  ])('says the domain is the problem when it gives %s', async (_name, domainResponse) => {
+    answer(domainResponse);
+    await expect(testConnection(custom)).rejects.toThrow(/bucket works.*share\.example\.com/i);
+  });
+
+  it('creates the bucket without waiting for the domain', async () => {
+    vi.spyOn(crypto.subtle, 'digest').mockResolvedValue(new ArrayBuffer(32));
+    answer(() => new Response('', { status: 403 }));
+    await createBucket(custom);
+    const urls = fetchMock.mock.calls.map((call) => new Request(...call).url);
+    expect(urls.filter((url) => !url.startsWith('https://my-pages.s3.'))).toEqual([]);
   });
 });
 

@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Read Share - serves the shared pages bucket on a custom domain. Deploy in us-east-1.
+
+Parameters:
+  DomainName:
+    Type: String
+    AllowedPattern: '([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]'
+    ConstraintDescription: must be a domain name in lower case, such as share.example.com
+  BucketName:
+    Type: String
+    AllowedPattern: '[a-z0-9][a-z0-9-]{1,61}[a-z0-9]'
+    ConstraintDescription: must be a bucket name without dots
+  BucketRegion:
+    Type: String
+    Default: us-east-1
+  HostedZoneId:
+    Type: String
+    Default: ''
+    Description: Route 53 hosted zone for the domain. Leave empty to add the DNS records yourself.
+
+Conditions:
+  UsesRoute53: !Not [!Equals [!Ref HostedZoneId, '']]
+
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions: !If
+        - UsesRoute53
+        - - DomainName: !Ref DomainName
+            HostedZoneId: !Ref HostedZoneId
+        - !Ref AWS::NoValue
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub Read Share on ${DomainName}
+        Aliases: [!Ref DomainName]
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        ViewerCertificate:
+          AcmCertificateArn: !Ref Certificate
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Origins:
+          - Id: bucket
+            DomainName: !Sub ${BucketName}.s3.${BucketRegion}.amazonaws.com
+            # Empty, because the bucket policy already lets anyone read p/.
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: bucket
+          ViewerProtocolPolicy: redirect-to-https
+          # AWS managed policy CachingDisabled. A deleted page disappears at once.
+          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+          # AWS managed policy SimpleCORS. The Test button reads through the domain.
+          ResponseHeadersPolicyId: 60669652-455b-4ae9-85a4-c4c02393f86c
+
+  AddressV4:
+    Type: AWS::Route53::RecordSet
+    Condition: UsesRoute53
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt Distribution.DomainName
+        # The fixed zone ID of every CloudFront distribution.
+        HostedZoneId: Z2FDTNDATAQYW2
+
+  AddressV6:
+    Type: AWS::Route53::RecordSet
+    Condition: UsesRoute53
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: AAAA
+      AliasTarget:
+        DNSName: !GetAtt Distribution.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+
+Outputs:
+  Target:
+    Description: The CloudFront address that the domain must point to.
+    Value: !GetAtt Distribution.DomainName

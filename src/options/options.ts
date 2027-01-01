@@ -3,7 +3,7 @@ import { createBucket, testConnection } from '../lib/s3';
 import { loadSettings, parseSettings, saveSettings, type Settings } from '../lib/settings';
 import { showStatus } from '../lib/status';
 
-const FIELDS = ['bucket', 'region', 'accessKeyId', 'secretAccessKey'] as const;
+const FIELDS = ['bucket', 'region', 'accessKeyId', 'secretAccessKey', 'domain'] as const;
 
 const form = document.querySelector<HTMLFormElement>('#form')!;
 const testButton = document.querySelector<HTMLButtonElement>('#test')!;
