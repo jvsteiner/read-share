@@ -1,6 +1,6 @@
 {
   "name": "read-share",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Chrome extension that shares a clean, readable copy of an article from your own S3 bucket.",
   "private": true,
   "type": "module",
