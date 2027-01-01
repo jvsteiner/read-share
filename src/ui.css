@@ -1,0 +1,67 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1d1d1b, #e4e2dc);
+  --muted: light-dark(#66645f, #a09d95);
+  --back: light-dark(#fdfcf9, #1f1f1e);
+  --line: light-dark(#8d8a82, #77746c);
+  --accent: light-dark(#1a5a96, #8fbfec);
+  --on-accent: light-dark(#fff, #10202f);
+  --error: light-dark(#a32014, #ff9d90);
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--back);
+  color: var(--text);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+button,
+input {
+  font: inherit;
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+input {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+}
+button {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+}
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+a {
+  color: var(--accent);
+}
+[role='status'] {
+  margin: 0;
+}
+[role='status']:empty {
+  display: none;
+}
+[role='status'].error {
+  color: var(--error);
+}
+[hidden] {
+  display: none !important;
+}
