@@ -24,6 +24,7 @@ const ARTICLE = `<!doctype html><html lang="en"><head><title>River Report</title
 
 /** Stands in for S3. Like a new bucket, it sends no CORS headers. */
 export interface FakeS3 {
+  bucketExists: boolean;
   objects: Map<string, string>;
   /** When set, every upload fails with this S3 error code. */
   uploadError: string | null;
@@ -51,7 +52,8 @@ interface Fixtures {
 
 export const test = base.extend<Fixtures>({
   // eslint-disable-next-line no-empty-pattern -- Playwright requires the pattern.
-  s3: async ({}, use) => use({ objects: new Map(), uploadError: null, isPublic: true }),
+  s3: async ({}, use) =>
+    use({ bucketExists: true, objects: new Map(), uploadError: null, isPublic: true }),
 
   port: async ({ s3 }, use) => {
     const dir = mkdtempSync(join(tmpdir(), 'read-share-cert-'));
@@ -79,7 +81,13 @@ export const test = base.extend<Fixtures>({
               ? s3.uploadError
               : 'InvalidAccessKeyId';
             if (code) return res.writeHead(403).end(`<Error><Code>${code}</Code></Error>`);
-            s3.objects.set(url, Buffer.concat(chunks).toString());
+            const body = Buffer.concat(chunks).toString();
+            if (req.url === '/') s3.bucketExists = true;
+            if (!s3.bucketExists) {
+              return res.writeHead(404).end('<Error><Code>NoSuchBucket</Code></Error>');
+            }
+            if (req.url === '/?policy') s3.isPublic = body.includes('s3:GetObject');
+            if (req.url!.startsWith('/p/')) s3.objects.set(url, body);
             res.writeHead(200).end();
           });
           return;

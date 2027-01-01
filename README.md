@@ -22,37 +22,29 @@ make build
 You need the AWS CLI with admin access. Pick a bucket name that nobody else uses, and keep dots out of it.
 
 ```bash
-export BUCKET=my-shared-pages REGION=us-east-1
+export BUCKET=my-shared-pages
 ```
 
-**1. Create the bucket.** In `us-east-1`, leave out the `--create-bucket-configuration` option.
-
-```bash
-aws s3api create-bucket --bucket $BUCKET --region $REGION \
-  --create-bucket-configuration LocationConstraint=$REGION
-```
-
-**2. Let people read files under `p/`.** Listing the bucket stays blocked.
-
-```bash
-aws s3api put-public-access-block --bucket $BUCKET --public-access-block-configuration \
-  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=false,RestrictPublicBuckets=false
-aws s3api put-bucket-policy --bucket $BUCKET \
-  --policy "$(sed "s/BUCKET_NAME/$BUCKET/" infra/bucket-policy.json)"
-```
-
-**3. Create a key that can only add files under `p/`.**
+**1. Make a key for the extension.** The first policy lets it add files under `p/`. The second lets it create this one bucket.
 
 ```bash
 aws iam create-user --user-name read-share
 aws iam put-user-policy --user-name read-share --policy-name add-shared-pages \
   --policy-document "$(sed "s/BUCKET_NAME/$BUCKET/" infra/iam-policy.json)"
+aws iam put-user-policy --user-name read-share --policy-name create-bucket \
+  --policy-document "$(sed "s/BUCKET_NAME/$BUCKET/" infra/iam-create-bucket-policy.json)"
 aws iam create-access-key --user-name read-share
 ```
 
-**4. Enter the values.** Click the extension, then **Settings**. Fill in the form, click **Test**, then **Save**.
+**2. Create the bucket.** Click the extension, then **Settings**. Fill in the form and click **Test**. When it says that the bucket does not exist, click **Create bucket**. This creates the bucket, lets anyone with a link read files under `p/`, and saves the settings. Nobody can list the files.
 
-To use the AWS console instead, run `make policies BUCKET=my-shared-pages` and paste the output.
+**3. Take away the right to create.** The key sits in your browser, so leave it only what it needs to share.
+
+```bash
+aws iam delete-user-policy --user-name read-share --policy-name create-bucket
+```
+
+To use the AWS console instead, run `make policies BUCKET=my-shared-pages` and paste the output. To use a bucket you already have, turn off **Block public access** for bucket policies, and add the printed bucket policy to your own.
 
 ## Use
 

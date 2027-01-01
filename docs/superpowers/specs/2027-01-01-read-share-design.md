@@ -42,6 +42,8 @@ Jamie picked A. The users can set up their own bucket, so a server adds work wit
 - An options page takes bucket, region, access key ID and secret access key.
 - A Test button uploads a small page under the share prefix, then reads it at its public URL without credentials. This proves both writing and public reading. It reports which of the two failed.
 - The test always writes the same object, because the key cannot delete.
+- When the bucket does not exist, a Create bucket button appears. It creates the bucket, opens the `p/` prefix to public reads, tests it and saves the settings. Creation needs a click, so a mistyped name does not make a bucket.
+- Changing any field hides the button, so it only ever acts on the bucket that was tested.
 - The README gives the exact bucket policy and IAM policy to paste.
 
 ### Share
@@ -88,7 +90,7 @@ Each case gives a plain message that says what to do:
 ## Security and privacy
 
 - The key is stored in `chrome.storage.local`, unencrypted. It is not synced.
-- The IAM policy allows only `s3:PutObject` on the `p/` prefix.
+- The lasting IAM policy allows only `s3:PutObject` on the `p/` prefix. A second policy allows creating and opening the one named bucket. The README tells the user to remove it after setup.
 - The bucket policy allows public `s3:GetObject` on the `p/` prefix only. Listing stays blocked.
 - Anyone with a link can read that page, including text from paid or private pages.
 - Sharing a full article by another author can infringe copyright. That decision is the user's.

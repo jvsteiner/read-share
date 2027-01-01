@@ -1,5 +1,5 @@
-import { userMessage } from '../lib/errors';
-import { testConnection } from '../lib/s3';
+import { ShareError, userMessage } from '../lib/errors';
+import { createBucket, testConnection } from '../lib/s3';
 import { loadSettings, parseSettings, saveSettings, type Settings } from '../lib/settings';
 import { showStatus } from '../lib/status';
 
@@ -7,6 +7,7 @@ const FIELDS = ['bucket', 'region', 'accessKeyId', 'secretAccessKey'] as const;
 
 const form = document.querySelector<HTMLFormElement>('#form')!;
 const testButton = document.querySelector<HTMLButtonElement>('#test')!;
+const createButton = document.querySelector<HTMLButtonElement>('#create')!;
 const statusLine = document.querySelector<HTMLElement>('#status')!;
 const input = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
 
@@ -17,6 +18,19 @@ form.addEventListener('submit', (event) => {
 testButton.addEventListener('click', () => {
   void run('Testing…', 'It works. Save these settings if you have not yet.', testConnection);
 });
+createButton.addEventListener('click', () => {
+  void run(
+    'Creating the bucket…',
+    'The bucket is ready, and these settings are saved.',
+    async (settings) => {
+      await createBucket(settings);
+      await saveSettings(settings);
+      createButton.hidden = true;
+    },
+  );
+});
+// The offer is only for the bucket that the last test looked for.
+form.addEventListener('input', () => (createButton.hidden = true));
 void fill();
 
 async function fill(): Promise<void> {
@@ -38,6 +52,7 @@ async function run(
     showStatus(statusLine, done);
   } catch (error) {
     showStatus(statusLine, userMessage(error), true);
+    if (error instanceof ShareError && error.code === 'NoSuchBucket') createButton.hidden = false;
   } finally {
     buttons.forEach((button) => (button.disabled = false));
   }

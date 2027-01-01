@@ -106,3 +106,29 @@ test('keeps saved settings', async ({ optionsPage }) => {
   await expect(optionsPage.getByLabel('Bucket')).toHaveValue('my-pages');
   await expect(optionsPage.getByLabel('Region')).toHaveValue('us-east-1');
 });
+
+test('creates a missing bucket when asked', async ({ optionsPage, s3 }) => {
+  s3.bucketExists = false;
+  s3.isPublic = false;
+  const create = optionsPage.getByRole('button', { name: 'Create bucket' });
+  const check = optionsPage.getByRole('button', { name: 'Test' });
+  const status = optionsPage.getByRole('status');
+  await fillSettings(optionsPage);
+  await expect(create).toBeHidden();
+
+  await check.click();
+  await expect(status).toHaveText(/does not exist/);
+  await expect(create).toBeVisible();
+  expect(s3.bucketExists).toBe(false);
+
+  await optionsPage.getByLabel('Bucket').fill('my-page');
+  await expect(create).toBeHidden();
+
+  await optionsPage.getByLabel('Bucket').fill('my-pages');
+  await check.click();
+  await create.click();
+  await expect(status).toHaveText('The bucket is ready, and these settings are saved.');
+  await expect(create).toBeHidden();
+  await optionsPage.reload();
+  await expect(optionsPage.getByLabel('Bucket')).toHaveValue('my-pages');
+});

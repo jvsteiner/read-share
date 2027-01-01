@@ -52,7 +52,9 @@ policies: ## Print the AWS policies: make policies BUCKET=my-bucket
 	@test -n "$(BUCKET)" || { echo "Usage: make policies BUCKET=my-bucket"; exit 1; }
 	@echo "# Bucket policy"
 	@sed 's/BUCKET_NAME/$(BUCKET)/' infra/bucket-policy.json
-	@echo "# IAM policy"
+	@echo "# IAM policy: create the bucket (remove it after setup)"
+	@sed 's/BUCKET_NAME/$(BUCKET)/' infra/iam-create-bucket-policy.json
+	@echo "# IAM policy: add pages"
 	@sed 's/BUCKET_NAME/$(BUCKET)/' infra/iam-policy.json
 
 clean: ## Delete build and test output

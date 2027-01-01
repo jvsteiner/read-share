@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShareError } from '../../src/lib/errors';
-import { publicUrl, testConnection, uploadPage } from '../../src/lib/s3';
+import { createBucket, publicUrl, testConnection, uploadPage } from '../../src/lib/s3';
 
 const settings = {
   bucket: 'my-pages',
@@ -110,5 +110,100 @@ describe('testConnection', () => {
       .mockResolvedValueOnce(new Response())
       .mockResolvedValueOnce(s3Error(403, 'AccessDenied'));
     await expect(testConnection(settings)).rejects.toThrow(/public/i);
+  });
+});
+
+describe('createBucket', () => {
+  const ok = () => Promise.resolve(new Response());
+  const requests = () => fetchMock.mock.calls.map((call) => new Request(...call));
+
+  beforeEach(() => {
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((done: () => void) => {
+      queueMicrotask(done);
+    }) as unknown as typeof setTimeout);
+  });
+
+  it('creates the bucket, opens only p/ to readers, then tests it', async () => {
+    fetchMock.mockImplementation(ok);
+    await createBucket(settings);
+    const [create, access, policy, write, read] = requests();
+    const root = 'https://my-pages.s3.eu-west-1.amazonaws.com/';
+
+    expect([create!.method, create!.url]).toEqual(['PUT', root]);
+    expect(await create!.text()).toContain('<LocationConstraint>eu-west-1</LocationConstraint>');
+
+    expect([access!.method, access!.url]).toEqual(['PUT', `${root}?publicAccessBlock`]);
+    const accessXml = await access!.text();
+    for (const [name, value] of [
+      ['BlockPublicAcls', true],
+      ['IgnorePublicAcls', true],
+      ['BlockPublicPolicy', false],
+      ['RestrictPublicBuckets', false],
+    ] as const) {
+      expect(accessXml, name).toContain(`<${name}>${value}</${name}>`);
+    }
+
+    expect([policy!.method, policy!.url]).toEqual(['PUT', `${root}?policy`]);
+    const { Statement } = (await policy!.json()) as { Statement: object[] };
+    expect(Statement).toEqual([
+      expect.objectContaining({
+        Effect: 'Allow',
+        Action: 's3:GetObject',
+        Resource: 'arn:aws:s3:::my-pages/p/*',
+      }),
+    ]);
+
+    expect(write!.method).toBe('PUT');
+    expect(read!.method).toBe('GET');
+  });
+
+  it('sends a correct checksum, which S3 requires for access settings', async () => {
+    fetchMock.mockImplementation(ok);
+    await createBucket(settings);
+    for (const request of requests().slice(1, 3)) {
+      const sent = request.headers.get('x-amz-checksum-sha256');
+      const digest = await crypto.subtle.digest('SHA-256', await request.arrayBuffer());
+      expect(sent, request.url).toBe(Buffer.from(digest).toString('base64'));
+    }
+  });
+
+  it('names no location in us-east-1, because S3 refuses it there', async () => {
+    fetchMock.mockImplementation(ok);
+    await createBucket({ ...settings, region: 'us-east-1' });
+    expect(await requests()[0]!.text()).toBe('');
+  });
+
+  it('carries on when an earlier try already made the bucket', async () => {
+    fetchMock.mockImplementation(ok).mockResolvedValueOnce(s3Error(409, 'BucketAlreadyOwnedByYou'));
+    await createBucket(settings);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    ['BucketAlreadyExists', /someone else/i],
+    ['AccessDenied', /not allowed to create/i],
+  ])('stops and explains %s', async (code, message) => {
+    fetchMock.mockImplementation(() => Promise.resolve(s3Error(403, code)));
+    await expect(createBucket(settings)).rejects.toThrow(message);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for new access settings to take effect', async () => {
+    fetchMock
+      .mockImplementation(ok)
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(new Response())
+      .mockResolvedValueOnce(s3Error(403, 'AccessDenied'));
+    await createBucket(settings);
+    expect(requests().filter((request) => request.url.endsWith('?policy'))).toHaveLength(2);
+  });
+
+  it('gives up when the access settings never take effect', async () => {
+    fetchMock.mockImplementation((input) =>
+      Promise.resolve(
+        (input as Request).url?.endsWith('?policy') ? s3Error(403, 'AccessDenied') : new Response(),
+      ),
+    );
+    await expect(createBucket(settings)).rejects.toThrow(/not allowed to create/i);
   });
 });

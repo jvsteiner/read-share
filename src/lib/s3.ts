@@ -1,8 +1,13 @@
 import { AwsClient } from 'aws4fetch';
+import bucketPolicy from '../../infra/bucket-policy.json';
 import { ShareError } from './errors';
 import type { Settings } from './settings';
 
 const TIMEOUT_MS = 10_000;
+
+/** New access settings take a few seconds to reach all of S3. */
+const SETTLE_TRIES = 5;
+const SETTLE_WAIT_MS = 2_000;
 
 /** The key cannot delete, so every connection test writes this same object. */
 const TEST_KEY = 'p/connection-test.html';
@@ -15,10 +20,17 @@ const SETUP_ERRORS: Record<string, string> = {
   AccessDenied:
     'This key is not allowed to add files under p/ in this bucket. Check the IAM policy.',
   RequestTimeTooSkewed: "Your computer's clock is wrong. Correct it and try again.",
-  NoSuchBucket: 'This bucket does not exist. Check the bucket name in the settings.',
+  NoSuchBucket: 'This bucket does not exist. Check the name in the settings, or create it there.',
   PermanentRedirect: 'The bucket is in a different region. Check the region in the settings.',
   AuthorizationHeaderMalformed:
     'The bucket is in a different region. Check the region in the settings.',
+};
+
+const CREATE_ERRORS: Record<string, string> = {
+  ...SETUP_ERRORS,
+  AccessDenied:
+    'This key is not allowed to create and set up this bucket. Add the create-bucket policy from the README.',
+  BucketAlreadyExists: 'Someone else already uses this bucket name. Choose a different name.',
 };
 
 export function publicUrl({ bucket, region }: Settings, key: string): string {
@@ -32,19 +44,7 @@ export function publicUrl({ bucket, region }: Settings, key: string): string {
 /** Uploads a page and returns its public URL. */
 export async function uploadPage(settings: Settings, key: string, html: string): Promise<string> {
   const url = publicUrl(settings, key);
-  const client = new AwsClient({
-    accessKeyId: settings.accessKeyId,
-    secretAccessKey: settings.secretAccessKey,
-    region: settings.region,
-    service: 's3',
-  });
-  const request = await client.sign(url, {
-    method: 'PUT',
-    headers: { 'content-type': 'text/html; charset=utf-8' },
-    body: html,
-  });
-  const response = await send(request);
-  if (!response.ok) throw await uploadError(response);
+  await put(settings, url, html, { 'content-type': 'text/html; charset=utf-8' }, SETUP_ERRORS);
   return url;
 }
 
@@ -59,6 +59,77 @@ export async function testConnection(settings: Settings): Promise<void> {
   }
 }
 
+/**
+ * Creates the bucket, lets anyone read files under `p/`, and tests it. Safe to run again after a
+ * partial failure. It replaces the bucket policy, so call it only for a bucket that is missing.
+ */
+export async function createBucket(settings: Settings): Promise<void> {
+  const root = publicUrl(settings, '');
+  const xmlns = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"';
+  // S3 refuses us-east-1 as a location, because it is the default.
+  const location =
+    settings.region === 'us-east-1'
+      ? ''
+      : `<CreateBucketConfiguration ${xmlns}><LocationConstraint>${settings.region}</LocationConstraint></CreateBucketConfiguration>`;
+  try {
+    await put(settings, root, location, {}, CREATE_ERRORS);
+  } catch (error) {
+    if (!(error instanceof ShareError && error.code === 'BucketAlreadyOwnedByYou')) throw error;
+  }
+
+  await putChecked(
+    settings,
+    `${root}?publicAccessBlock`,
+    `<PublicAccessBlockConfiguration ${xmlns}><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>false</BlockPublicPolicy><RestrictPublicBuckets>false</RestrictPublicBuckets></PublicAccessBlockConfiguration>`,
+  );
+  const policy = JSON.stringify(bucketPolicy).replaceAll('BUCKET_NAME', settings.bucket);
+  await untilSettled(() => putChecked(settings, `${root}?policy`, policy));
+  await untilSettled(() => testConnection(settings));
+}
+
+async function untilSettled(action: () => Promise<void>): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await action();
+    } catch (error) {
+      if (attempt === SETTLE_TRIES) throw error;
+      await new Promise((done) => setTimeout(done, SETTLE_WAIT_MS));
+    }
+  }
+}
+
+/** S3 requires a checksum on requests that change access settings. */
+async function putChecked(settings: Settings, url: string, body: string): Promise<void> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
+  const headers = {
+    'x-amz-sdk-checksum-algorithm': 'SHA256',
+    'x-amz-checksum-sha256': btoa(String.fromCharCode(...new Uint8Array(digest))),
+  };
+  await put(settings, url, body, headers, CREATE_ERRORS);
+}
+
+async function put(
+  settings: Settings,
+  url: string,
+  body: string,
+  headers: Record<string, string>,
+  messages: Record<string, string>,
+): Promise<void> {
+  const client = new AwsClient({
+    accessKeyId: settings.accessKeyId,
+    secretAccessKey: settings.secretAccessKey,
+    region: settings.region,
+    service: 's3',
+  });
+  const response = await send(await client.sign(url, { method: 'PUT', headers, body }));
+  if (response.ok) return;
+  const code = /<Code>(\w+)<\/Code>/.exec(await response.text())?.[1] ?? '';
+  throw new ShareError(
+    messages[code] ?? `S3 refused the request (${response.status} ${code}). Please try again.`,
+    code,
+  );
+}
+
 async function send(input: string | Request, init: RequestInit = {}): Promise<Response> {
   try {
     return await fetch(input, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -70,11 +141,4 @@ async function send(input: string | Request, init: RequestInit = {}): Promise<Re
       'Could not reach S3. Check your connection, the bucket name and the region.',
     );
   }
-}
-
-async function uploadError(response: Response): Promise<ShareError> {
-  const code = /<Code>(\w+)<\/Code>/.exec(await response.text())?.[1] ?? '';
-  return new ShareError(
-    SETUP_ERRORS[code] ?? `S3 refused the upload (${response.status} ${code}). Please try again.`,
-  );
 }
